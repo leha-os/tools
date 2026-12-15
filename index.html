@@ -30,7 +30,8 @@ input,textarea,select,button{font-family:inherit}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js">
+<script src="https://cdn.jsdelivr.net/npm/xlsx-populate/browser/xlsx-populate.min.js"></script></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
 </head>
 <body>
@@ -590,36 +591,22 @@ function bindExcelUnlock(){
     log.textContent = 'Đang đọc ' + file.name + '... (thử ' + (pwd?'có pass':'không pass') + ')';
     out.innerHTML='';
     try{
-      const ab = await file.arrayBuffer();
-      
-      // THỬ 1: File mã hóa? SheetJS có thể đọc nếu có pass
+      let ab = await file.arrayBuffer();
+      // THỬ 1: File mã hóa? SheetJS KHÔNG giải được Agile của Excel mới (Excel 2013+ mặc định dùng Agile), nên phải dùng xlsx-populate.
+      // File chỉ khóa Sheet (không mã hóa) thì KHÔNG đưa pass vào đây, để xuống THỬ 2 gỡ sheetProtection.
       let isEncrypted = false;
       try {
-        // Kiểm tra header: file mã hóa Office thường không phải ZIP (PK)
         const header = new Uint8Array(ab.slice(0,4));
-        // D0 CF là OLE, còn PK là zip
         if(header[0]===0xD0 && header[1]===0xCF) isEncrypted = true;
-        // Thử đọc bằng SheetJS với pass
-        if(isEncrypted || pwd){
-          try {
-            const wbEnc = XLSX.read(ab, {type:'array', password: pwd || undefined});
-            // Nếu đọc được -> lưu lại không pass
-            log.textContent = 'Đã mở file mã hóa thành công! Đang tạo file không pass...';
-            const outBuf = XLSX.write(wbEnc, {type:'array', bookType:'xlsx'});
-            const blob = new Blob([outBuf], {type:'application/octet-stream'});
-            const url = URL.createObjectURL(blob);
-            log.textContent = 'Đã mở file mã hóa và tạo file sạch!';
-            out.innerHTML = `<a href="${url}" download="${file.name.replace(/\.\w+$/, '')}_da_giai_ma.xlsx" style="display:inline-block;padding:10px 16px;border-radius:999px;background:#000;color:#fff;text-decoration:none;font-weight:700">⬇ Tải file đã giải mã (không còn pass)</a>`;
-            return;
-          } catch(eEnc){
-            if(isEncrypted){
-              log.textContent = 'File bị mã hóa (AES-256). Lỗi: ' + eEnc.message + '\n-> Hãy nhập đúng mật khẩu vào ô trên rồi kéo lại file.';
-              return;
-            }
-            // nếu không phải file mã hóa, tiếp tục thử unzip
+        if(isEncrypted){
+          if(!pwd){ log.textContent='File bị mã hóa, nhập mật khẩu mở file vào ô trên rồi kéo lại file.'; return; }
+          try{ ab = await decryptAgileExcel(ab, pwd); log.textContent='Đã mở file mã hóa (Agile) thành công, đang gỡ khóa Sheet...'; }
+          catch(eEnc){
+            if(eEnc && eEnc.message==='CHUA_TAI_THU_VIEN'){ log.textContent='Chưa tải được thư viện giải mã Agile, kiểm tra mạng rồi kéo lại file.'; return; }
+            log.textContent='Sai mật khẩu mở file. Pass 1415 mà Excel mở được thì thử lại: kiểm tra Caps Lock / khoảng trắng ở đầu cuối pass, hoặc pass này chỉ là pass khóa Sheet, không phải pass mở file.'; return;
           }
         }
-      } catch(e){}
+      } catch(e){ if(isEncrypted){ log.textContent='Sai mật khẩu mở file.'; return; } }
 
       // THỬ 2: File thường (zip) -> gỡ sheetProtection
       const zip = await JSZip.loadAsync(ab);
@@ -696,13 +683,31 @@ function renderBulkList(){ const box=document.getElementById('bulkList'); if(!bo
 function bindExcelUnlockBulk(){ const drop=document.getElementById('bulkDrop'); const inp=document.getElementById('bulkFiles'); if(!drop||!inp) return; drop.onclick=()=>inp.click(); drop.ondragover=e=>{e.preventDefault();drop.style.background='#f0f0f0';}; drop.ondragleave=()=>drop.style.background=''; drop.ondrop=e=>{e.preventDefault();drop.style.background=''; addBulkFiles(e.dataTransfer.files);}; inp.onchange=()=>{ addBulkFiles(inp.files); inp.value=''; }; }
 function addBulkFiles(list){ for(let f of list){ window._bulkFiles.push({file:f, name:f.name, pwd:'', status:'Chờ xử lý', url:null}); } renderBulkList(); }
 function bulkClear(){ window._bulkFiles=[]; renderBulkList(); const l=document.getElementById('bulkLog'); if(l) l.textContent=''; const o=document.getElementById('bulkOut'); if(o) o.innerHTML=''; const p=document.getElementById('bulkProgress'); if(p) p.textContent=''; }
+
+async function decryptAgileExcel(ab, pwd){
+  if(!window.XlsxPopulate) throw new Error('CHUA_TAI_THU_VIEN');
+  const wb = await window.XlsxPopulate.fromDataAsync(ab, {password: pwd});
+  const out = await wb.outputAsync();
+  if(out instanceof Blob) return await out.arrayBuffer();
+  if(out instanceof ArrayBuffer) return out;
+  if(out && out.buffer) return out.buffer;
+  return out;
+}
 async function bulkUnlockOne(item, pwd){
-  const file=item.file; const ab=await file.arrayBuffer();
+  const file=item.file; let ab=await file.arrayBuffer();
   const header=new Uint8Array(ab.slice(0,4)); const isEncrypted=(header[0]===0xD0&&header[1]===0xCF);
-  if(isEncrypted||pwd){ try{ const wb=XLSX.read(ab,{type:'array',password:pwd||undefined}); const outBuf=XLSX.write(wb,{type:'array',bookType:'xlsx'}); return {blob:new Blob([outBuf],{type:'application/octet-stream'}), note:'Đã giải mã'}; }catch(e){ if(isEncrypted) throw new Error('Sai mật khẩu mở file'); } }
+  if(isEncrypted){
+    if(!pwd) throw new Error('File bị mã hóa, nhập mật khẩu mở file');
+    try{ ab = await decryptAgileExcel(ab, pwd); }
+    catch(e){
+      if(e && e.message==='CHUA_TAI_THU_VIEN') throw new Error('Chưa tải được thư viện giải mã Agile, kiểm tra mạng rồi thử lại');
+      // SheetJS chỉ giải được mã hóa cũ, không giải được Agile của Excel mới, nên lỗi ở đây gần như chắc chắn là sai pass
+      throw new Error('Sai mật khẩu mở file');
+    }
+  }
   const zip=await JSZip.loadAsync(ab); let removed=0; const chkS=document.getElementById('bulkChkSheet')?.checked, chkW=document.getElementById('bulkChkWb')?.checked, chkR=document.getElementById('bulkChkRo')?.checked;
   for(let fname of Object.keys(zip.files)){ if(fname.startsWith('xl/worksheets/sheet')&&fname.endsWith('.xml')&&chkS){ let txt=await zip.files[fname].async('string'); if(txt.includes('sheetProtection')){ const o=txt; txt=txt.replace(/<sheetProtection[^>]*\/?>(?:.*?<\/sheetProtection>)?/gs,'').replace(/<sheetProtection[^>]*\/>/g,''); if(txt!==o){ zip.file(fname,txt); removed++; } } } if(fname==='xl/workbook.xml'){ let txt=await zip.files[fname].async('string'); let o=txt; if(chkW) txt=txt.replace(/<workbookProtection[^>]*\/?>(?:.*?<\/workbookProtection>)?/gs,'').replace(/<workbookProtection[^>]*\/>/g,''); if(chkR) txt=txt.replace(/<fileSharing[^>]*\/?>(?:.*?<\/fileSharing>)?/gs,'').replace(/<fileSharing[^>]*\/>/g,''); if(txt!==o){ zip.file(fname,txt); removed++; } } }
-  if(removed===0){ const wb=XLSX.read(ab,{type:'array'}); const outBuf=XLSX.write(wb,{type:'array',bookType:'xlsx'}); return {blob:new Blob([outBuf],{type:'application/octet-stream'}), note:'Đã tạo bản sạch'}; }
+  if(removed===0){ if(isEncrypted) return {blob:new Blob([ab],{type:'application/octet-stream'}), note:'Đã giải mã'}; const wb=XLSX.read(ab,{type:'array'}); const outBuf=XLSX.write(wb,{type:'array',bookType:'xlsx'}); return {blob:new Blob([outBuf],{type:'application/octet-stream'}), note:'Đã tạo bản sạch'}; }
   const blob=await zip.generateAsync({type:'blob'}); return {blob, note:'Đã gỡ '+removed+' khóa'};
 }
 async function runBulkUnlock(){ if(!window._bulkFiles.length){ alert('Chọn ít nhất 1 file'); return; } const per=document.querySelector('input[name="bulkMode"]:checked')?.value==='perfile'; const common=document.getElementById('bulkCommonPass')?.value||''; const log=document.getElementById('bulkLog'); const out=document.getElementById('bulkOut'); const prog=document.getElementById('bulkProgress'); if(out) out.innerHTML=''; let done=0, ok=0; for(let i=0;i<window._bulkFiles.length;i++){ const item=window._bulkFiles[i]; const pwd= per ? (item.pwd||'') : common; const st=document.getElementById('bulkStatus'+i); if(st) st.textContent='Đang xử lý…'; if(prog) prog.textContent='Tiến trình: '+done+'/'+window._bulkFiles.length+' — đang xử lý: '+item.name; try{ const r=await bulkUnlockOne(item,pwd); item.url=URL.createObjectURL(r.blob); item.status='✅ '+r.note; ok++; }catch(e){ item.status='❌ '+e.message; } done++; if(st) st.textContent=item.status; if(log) log.textContent+='\n'+item.name+' — '+item.status; if(prog) prog.textContent='Tiến trình: '+done+'/'+window._bulkFiles.length+' — xong '+ok+' file'; } if(out) out.innerHTML=window._bulkFiles.filter(x=>x.url).map(x=>`<a href="${'${x.url}'}" download="${'${x.name.replace(/\\.\\w+$/,"")}'}_da_go_khoa.xlsx" style="padding:8px 12px;border-radius:999px;background:#000;color:#fff;text-decoration:none;font-size:12px;font-weight:700">⬇ ${'${x.name}'}</a>`).join(''); }
