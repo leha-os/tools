@@ -1010,7 +1010,7 @@ function bindExcelUnlock(){
         readonly:document.getElementById('chkRo')?.checked
       },file.name);
       const url=URL.createObjectURL(r.blob);
-      const dlName=baseNameNoExt(file.name)+'_da_mo_khoa.'+r.ext;
+      const dlName=unlockDlName(file.name,r.ext);
       log.textContent='✅ '+r.note+'.';
       out.innerHTML='<a href="'+url+'" download="'+escHtml(dlName)+'" style="display:inline-block;padding:10px 16px;border-radius:999px;background:#000;color:#fff;text-decoration:none;font-weight:700">⬇ Tải '+escHtml(dlName)+'</a>';
     }catch(e){
@@ -1059,6 +1059,13 @@ function bulkClear(){ window._bulkFiles.forEach(f=>{ if(f.url) URL.revokeObjectU
 function officeError(code, msg){ const e=new Error(msg); e.code=code; return e; }
 function escHtml(s){ return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 function baseNameNoExt(name){ return String(name||'file').replace(/\.[^.\\/]+$/,''); }
+// Unlocked downloads keep the original file name exactly; only the extension
+// changes when the format itself changed (e.g. legacy .xls converted to .xlsx).
+function unlockDlName(name,ext){
+  const n=String(name||'file.xlsx');
+  if(!ext||n.toLowerCase().endsWith('.'+String(ext).toLowerCase())) return n;
+  return baseNameNoExt(n)+'.'+ext;
+}
 function requireLib(name, label){ if(!window[name]) throw new Error('Chưa tải được thư viện '+label+'. Kiểm tra mạng rồi tải lại trang (lần đầu cần mạng để tải thư viện, file của bạn không bị upload).'); }
 function _officeU16(str){ const b=new Uint8Array(str.length*2); for(let i=0;i<str.length;i++){ const c=str.charCodeAt(i); b[i*2]=c&0xff; b[i*2+1]=(c>>8)&0xff; } return b; }
 function _officeConcat(arrs){ let n=0; for(const a of arrs) n+=a.length; const o=new Uint8Array(n); let off=0; for(const a of arrs){ o.set(a,off); off+=a.length; } return o; }
@@ -1509,7 +1516,7 @@ async function runBulkUnlock(){
   // A few files in parallel: password derivation is CPU-bound by design.
   await Promise.all(Array.from({length:Math.min(4,total)},worker));
   if(out) out.innerHTML=window._bulkFiles.filter(x=>x.url).map(x=>{
-    const dl=baseNameNoExt(x.name)+'_da_mo_khoa.'+(x.ext||'xlsx');
+    const dl=unlockDlName(x.name,x.ext||'xlsx');
     return '<a href="'+x.url+'" download="'+escHtml(dl)+'" style="padding:8px 12px;border-radius:999px;background:#000;color:#fff;text-decoration:none;font-size:12px;font-weight:700">⬇ '+escHtml(dl)+'</a>';
   }).join('');
 }
@@ -1518,21 +1525,21 @@ async function bulkDownloadAll(){
   if(!done.length){ alert('Chưa có file nào mở khóa xong'); return; }
   if(done.length===1){
     const x=done[0]; const a=document.createElement('a');
-    a.href=x.url; a.download=baseNameNoExt(x.name)+'_da_mo_khoa.'+(x.ext||'xlsx'); a.click(); return;
+    a.href=x.url; a.download=unlockDlName(x.name,x.ext||'xlsx'); a.click(); return;
   }
   // One ZIP instead of many auto-clicks (browsers block multiple downloads).
   try{
     requireLib('JSZip','ZIP');
     const zip=new JSZip(); const used=new Set();
     for(const x of done){
-      let dl=baseNameNoExt(x.name)+'_da_mo_khoa.'+(x.ext||'xlsx');
+      let dl=unlockDlName(x.name,x.ext||'xlsx');
       let n=2; const stem=dl.replace(/\.[^.]+$/,''), ext=dl.split('.').pop();
       while(used.has(dl.toLowerCase())) dl=stem+' ('+(n++)+').'+ext;
       used.add(dl.toLowerCase()); zip.file(dl,x.blob);
     }
     const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:6}});
     const url=URL.createObjectURL(blob); const a=document.createElement('a');
-    a.href=url; a.download='Excel-da-mo-khoa.zip'; a.click();
+    a.href=url; a.download='Excel.zip'; a.click();
     setTimeout(()=>URL.revokeObjectURL(url),5000);
   }catch(e){ alert(e.message); }
 }
@@ -1920,7 +1927,7 @@ async function tryCommonPasswords(){
       document.getElementById('unlockPass').value=passes[i];
       const stripped=await stripOfficeProtection(dec.bytes,{sheet:true,workbook:true,readonly:true});
       const url=URL.createObjectURL(stripped.blob);
-      const dl=baseNameNoExt(file.name)+'_da_mo_khoa.xlsx';
+      const dl=unlockDlName(file.name,'xlsx');
       log.textContent='✅ Tìm thấy mật khẩu đúng (đã điền vào ô mật khẩu phía trên).';
       out.innerHTML='<div style="padding:10px;background:#D1FAE5;border-radius:10px"><b>Đã mở được file.</b><br><a href="'+url+'" download="'+escHtml(dl)+'" style="display:inline-block;margin-top:8px;padding:10px 16px;border-radius:999px;background:#000;color:#fff;text-decoration:none;font-weight:700">⬇ Tải '+escHtml(dl)+'</a></div>';
       return;
